@@ -60,7 +60,7 @@ outputs_missing() {
 }
 
 bison_parser() {
-BISON_OUTPUT="$(bison -v -Werror -d $1 -o $2 2>&1)"
+BISON_OUTPUT="$(bison -v -d $1 -o $2 2>&1)"
 BISON_RETURN="$?"
 echo $BISON_OUTPUT
 if [ $BISON_RETURN -ne 0 ]

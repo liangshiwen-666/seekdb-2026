@@ -277,8 +277,12 @@ int ObOllamaUtils::ObOllamaComplete::get_body(common::ObIAllocator &allocator,
                                               common::ObJsonObject *&body) 
 {
   int ret = OB_SUCCESS;
-  if (model.empty() || content.empty()) { 
+  UNUSED(prompt);
+  // Ollama /api/generate takes a single "prompt" field, so only the user
+  // content is required; an empty system prompt is fine.
+  if (model.empty() || content.empty()) {
     ret = OB_INVALID_ARGUMENT;
+    LOG_USER_ERROR(OB_INVALID_ARGUMENT, "ollama, model or prompt is empty");
   } else {
     // {"model": "llama3.1", "prompt": "What is the capital of France?"}
     ObJsonObject *body_obj = nullptr;
@@ -1063,6 +1067,8 @@ int ObAIFuncUtils::get_complete_provider(ObIAllocator &allocator, const ObString
     complete_provider = OB_NEWx(ObOpenAIUtils::ObOpenAIComplete, &allocator);
   } else if (ob_provider_check(provider, ObAIFuncProviderUtils::DASHSCOPE)) {
     complete_provider = OB_NEWx(ObDashscopeUtils::ObDashscopeComplete, &allocator);
+  } else if (ob_provider_check(provider, ObAIFuncProviderUtils::OLLAMA)) {
+    complete_provider = OB_NEWx(ObOllamaUtils::ObOllamaComplete, &allocator);
   } else {
     ret = OB_NOT_SUPPORTED;
     LOG_USER_ERROR(OB_NOT_SUPPORTED, "this provider current is");
@@ -1086,6 +1092,8 @@ int ObAIFuncUtils::get_embed_provider(ObIAllocator &allocator, const ObString &p
     embed_provider = OB_NEWx(ObOpenAIUtils::ObOpenAIEmbed, &allocator);
   } else if (ob_provider_check(provider, ObAIFuncProviderUtils::DASHSCOPE)) {
     embed_provider = OB_NEWx(ObDashscopeUtils::ObDashscopeEmbed, &allocator);
+  } else if (ob_provider_check(provider, ObAIFuncProviderUtils::OLLAMA)) {
+    embed_provider = OB_NEWx(ObOllamaUtils::ObOllamaEmbed, &allocator);
   } else {
     ret = OB_NOT_SUPPORTED;
     LOG_USER_ERROR(OB_NOT_SUPPORTED, "this provider current is");
@@ -1547,7 +1555,11 @@ bool ObAIFuncJsonUtils::ob_is_json_array_all_str(ObJsonArray* json_array)
     ObJsonNode *node = json_array->get_value(i);
     if (OB_ISNULL(node)) {
       is_all_str = false;
-    } else if (node->json_type() != ObJsonNodeType::J_STRING) {
+    } else if (node->json_type() != ObJsonNodeType::J_STRING
+               && node->json_type() != ObJsonNodeType::J_OBJECT
+               && node->json_type() != ObJsonNodeType::J_ARRAY) {
+      // JSON arguments are substituted as their serialised JSON text, so
+      // objects and arrays are valid prompt arguments too.
       is_all_str = false;
     }
   }
@@ -1593,7 +1605,9 @@ bool ObAIFuncPromptObjectUtils::is_valid_prompt_object(ObJsonObject *prompt_obje
       ObJsonNode *node = args_array->get_value(i);
       if (OB_ISNULL(node)) {  
         is_valid = false;
-      } else if (node->json_type() != ObJsonNodeType::J_STRING && node->json_type() != ObJsonNodeType::J_OBJECT) {
+      } else if (node->json_type() != ObJsonNodeType::J_STRING
+                 && node->json_type() != ObJsonNodeType::J_OBJECT
+                 && node->json_type() != ObJsonNodeType::J_ARRAY) {
         is_valid = false;
       }
     }
@@ -1615,14 +1629,58 @@ int ObAIFuncPromptObjectUtils::replace_all_str_args_in_template(ObIAllocator &al
       (template_str.empty())) {
     ret = OB_INVALID_ARGUMENT;
   } else {
-    uint64_t args_count = args_array->element_count();
+    const uint64_t args_count = args_array->element_count();
+    // A placeholder may appear many times, so the output bound must account for
+    // every occurrence rather than for each argument once.
     int64_t max_result_len = template_str.length();
     char *result_buf = NULL;
+    for (int64_t i = 0; OB_SUCC(ret) && i < template_str.length(); i++) {
+      if (template_str.ptr()[i] != '{') {
+        continue;
+      }
+      int64_t end_pos = i + 1;
+      bool found_end = false;
+      while (end_pos < template_str.length()) {
+        const char c = template_str.ptr()[end_pos];
+        if ('}' == c) {
+          found_end = true;
+          break;
+        } else if (c < '0' || c > '9') {
+          break;
+        }
+        ++end_pos;
+      }
+      if (!found_end || end_pos == i + 1) {
+        continue;
+      }
+      int64_t index = 0;
+      for (int64_t k = i + 1; k < end_pos; ++k) {
+        index = index * 10 + (template_str.ptr()[k] - '0');
+      }
+      if (index >= 0 && static_cast<uint64_t>(index) < args_count) {
+        ObJsonNode *arg_node = args_array->get_value(static_cast<uint64_t>(index));
+        if (OB_ISNULL(arg_node)) {
+          ret = OB_INVALID_ARGUMENT;
+        } else if (arg_node->json_type() == ObJsonNodeType::J_STRING) {
+          max_result_len += static_cast<ObJsonString *>(arg_node)->get_str().length();
+        } else if (arg_node->json_type() == ObJsonNodeType::J_OBJECT
+                   || arg_node->json_type() == ObJsonNodeType::J_ARRAY) {
+          max_result_len += static_cast<int64_t>(arg_node->get_serialize_size()) * 4 + 64;
+        } else {
+          ret = OB_INVALID_ARGUMENT;
+        }
+      }
+      i = end_pos;
+    }
     for (uint64_t i = 0; OB_SUCC(ret) && i < args_count; i++) {
       ObJsonNode *arg_node = args_array->get_value(i);
-      if (OB_NOT_NULL(arg_node) && arg_node->json_type() == ObJsonNodeType::J_STRING) {
-        ObJsonString *arg_str = static_cast<ObJsonString *>(arg_node);
-        max_result_len += arg_str->get_str().length();
+      if (OB_ISNULL(arg_node)) {
+        ret = OB_INVALID_ARGUMENT;
+      } else if (arg_node->json_type() == ObJsonNodeType::J_STRING) {
+        // already counted per occurrence above
+      } else if (arg_node->json_type() == ObJsonNodeType::J_OBJECT
+                 || arg_node->json_type() == ObJsonNodeType::J_ARRAY) {
+        // already counted per occurrence above
       } else {
         ret = OB_INVALID_ARGUMENT;
       }
@@ -1666,7 +1724,9 @@ int ObAIFuncPromptObjectUtils::replace_all_str_args_in_template(ObIAllocator &al
             
             if (valid_index && index >= 0 && static_cast<uint64_t>(index) < args_count) {
               ObJsonNode *arg_node = args_array->get_value(static_cast<uint64_t>(index));
-              if (OB_NOT_NULL(arg_node) && arg_node->json_type() == ObJsonNodeType::J_STRING) {
+              if (OB_ISNULL(arg_node)) {
+                ret = OB_INVALID_ARGUMENT;
+              } else if (arg_node->json_type() == ObJsonNodeType::J_STRING) {
                 ObJsonString *arg_str = static_cast<ObJsonString *>(arg_node);
                 ObString arg_value = arg_str->get_str();
                 
@@ -1676,8 +1736,22 @@ int ObAIFuncPromptObjectUtils::replace_all_str_args_in_template(ObIAllocator &al
                 } else {
                   ret = OB_BUF_NOT_ENOUGH;
                 }
+              } else if (arg_node->json_type() == ObJsonNodeType::J_OBJECT
+                         || arg_node->json_type() == ObJsonNodeType::J_ARRAY) {
+                ObString json_text;
+                int64_t ser_len = 0;
+                if (OB_FAIL(ObAIFuncJsonUtils::print_json_to_str(allocator,
+                                                                 static_cast<ObIJsonBase *>(arg_node),
+                                                                 json_text))) {
+                } else if (FALSE_IT(ser_len = json_text.length())) {
+                } else if (result_pos + ser_len > max_result_len) {
+                  ret = OB_BUF_NOT_ENOUGH;
+                } else {
+                  MEMCPY(result_buf + result_pos, json_text.ptr(), ser_len);
+                  result_pos += ser_len;
+                }
               } else {
-                //do nothing
+                ret = OB_INVALID_ARGUMENT;
               }
               
               i = end_pos;
