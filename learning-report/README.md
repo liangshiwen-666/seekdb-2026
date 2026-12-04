@@ -57,7 +57,7 @@
 | 企业级 SSD `fsync`（带掉电保护） | 100 µs–1 ms | 10K–100K IOPS |
 | 同机房 RPC | 0.1–0.5 ms | 10–100 Gbps |
 
-三个必须记住的推论：
+三个直接推论：
 
 1. **HDD 上随机与顺序差约 1000 倍，NVMe 上只差 10–50 倍。** 这解释了为什么 LSM 在机械盘时代赢了写密集场景，而在 NVMe 时代 B+ 树重新有了竞争力——随机写的相对代价下降了。
 2. **一次 `fsync` 是事务提交延迟的地板。** 单次 1 ms 意味着串行提交上限约 1000 TPS；只有靠**组提交（group commit）**把 N 个事务的日志合并成一次 `fsync`，才能把吞吐推到几万 TPS，代价是单事务延迟略增。
@@ -539,7 +539,7 @@ $$
 | 稠密（dense） | 大部分维度非零，d 通常 128–4096 | BGE、GTE、OpenAI text-embedding-3、CLIP | ANN（HNSW/IVF/PQ） |
 | 稀疏（sparse） | 只有少量维度非零，维度等于词表大小 | BM25 向量、SPLADE | 倒排 + 剪枝 |
 
-稀疏向量和倒排索引其实是同一种东西的两种视角：**稀疏向量 = 倒排表**。BM25 的检索之所以快，是因为它只需要遍历 query 里少数几个词的 posting list，而不需要遍历整个空间。
+稀疏向量与倒排索引是同一数据结构的两种视角：**稀疏向量即倒排表**。BM25 检索之所以高效，是由于它只需遍历查询词对应的少量 posting list，而无需扫描整个向量空间。
 
 ### 2.1.3 维度、归一化与各向异性
 
@@ -980,7 +980,7 @@ seekdb 在 `amd-cagra-submit-v0` 分支上实现了 GPU CAGRA 的支持（`perf(
 
 #### 2.4.3.8 RoarGraph：跨模态检索的特殊图
 
-这是这次学习里我认为**最有启发性**的一篇论文。
+本报告调研的论文中，RoarGraph 的分析最为深入完整。
 
 **论文**：RoarGraph: A Projected Bipartite Graph for Efficient Cross-Modal Approximate Nearest Neighbor Search，Meng Chen, Kai Zhang, Zhenying He, Yinan Jing, X. Sean Wang（复旦大学），**VLDB 2024**（PVLDB Vol.17, pp.2735–2749），[arXiv:2408.08933](https://arxiv.org/abs/2408.08933)。
 
@@ -1010,7 +1010,7 @@ seekdb 在 `amd-cagra-submit-v0` 分支上实现了 GPU CAGRA 的支持（`perf(
 
 **效果**：论文报告在多个跨模态数据集上，**90% recall 下检索速度最高提升 3.56 倍**，同时索引内存保持较小。
 
-**对"多模数据库"的启示**（我认为最重要的三点）：
+**对"多模数据库"的启示**（核心三点）：
 
 1. **"同一向量空间"不等于"同一分布"**。多模态 embedding 即使维度相同、余弦可比，模态间的分布差异依然会让标准 ANN 退化。**这是多模数据库必须正视的工程现实。**
 2. **索引结构应该对"查询分布"负责，而不只是对"数据分布"负责。** 传统 ANN 只建一次图、对所有查询一视同仁；跨模态场景下，查询分布是**已知且可采样**的（比如线上真实 query 日志），完全可以把它纳入索引设计。
@@ -1139,7 +1139,7 @@ static constexpr double DEFAULT_IVFPQ_SELECTIVITY_RATE = 0.9;      // 90%
 | `MAX_HNSW_PRE_ROW_CNT_WITH_IDX = 3e5` | 二级索引 pre-filter 的上限 30 万行 | 回表代价高，上限更低 |
 | `IVFPQ_SELECTIVITY_RATE = 0.9` | IVF-PQ 的选择率阈值是 90% | 因为 PQ 本身有量化误差，IVF 的桶又可能漏，所以对"过滤"更保守——几乎总是走过滤，让倒排来保证召回 |
 
-**这张表是我认为整个向量检索部分最值得记住的工程知识**：**没有"最好的过滤策略"，只有"在这个选择率、这个索引、这个基数下最便宜的过滤策略"。**
+**该表给出向量检索部分的定量结论**：**不存在"最优的过滤策略"，只有"在当前选择率、索引类型与基数下代价最低的过滤策略"。**
 
 ### 2.5.5 混合检索（Hybrid Search）
 
@@ -1258,7 +1258,7 @@ $$
 
 **P99 优化的核心思想**：**P50 靠算法，P99 靠工程。**
 
-### 2.6.4 基准测试的方法学（容易做错）
+### 2.6.4 基准测试的方法学（常见误差来源）
 
 | 常见错误 | 正确做法 |
 | --- | --- |
@@ -1502,7 +1502,7 @@ TASK_PREPARE
   → TASK_FINISH
 ```
 
-**`BATCH_CNT = 2000` 这个常量很有意思**：它说明**向量索引刷新是批处理的**，而不是逐行调用模型。因为模型调用是**网络 IO + GPU 推理**，批量能摊薄网络开销、提高 GPU 利用率。
+**`BATCH_CNT = 2000` 这一常量表明向量索引刷新采用批处理**，而非逐行调用模型。模型调用由**网络 IO 与 GPU 推理**构成，批量处理可摊薄网络开销并提高 GPU 利用率。
 
 ### 2.8.5 事务性刷新：`ObVectorRefreshTransaction`
 
@@ -1546,7 +1546,7 @@ class ObVectorRefreshTransaction final : public common::ObSingleConnectionProxy 
 }
 ```
 
-**HNSW 的堆表（heap table）默认走异步**。原因不难理解：**HNSW 的插入代价很高**（要维护图的连通性），如果每次插入都同步更新图，写入吞吐会崩塌。所以 HNSW 用"异步合并"来换取写入性能——这又是 LSM 的权衡在起作用。
+**HNSW 的堆表（heap table）默认走异步**。其原因在于**HNSW 的插入代价较高**（需要维护图的连通性）：若每次插入都同步更新图，写入吞吐会显著下降。因此 HNSW 以"异步合并"换取写入性能，这与 LSM 遵循同一权衡。
 
 `SYNC_INTERVAL` 则控制异步刷新的周期（`VSIT_IMMEDIATE` / `VSIT_MANUAL` / `VSIT_NUMERIC`）。
 
@@ -1720,11 +1720,11 @@ seekdb 提供了若干系统视图来观察向量索引状态：
 | `oceanbase.__all_ai_column` | AI 列元信息（含 3 个隐藏列） |
 | `oceanbase.__all_ai_column_task` | AI 列任务状态 |
 
-这些视图的价值不只是"调试"：**在生产环境里，它们是容量规划和故障定位的唯一入口**。比如：
+这些视图的价值不止于调试：**在生产环境中，它们是容量规划与故障定位的唯一入口**。例如：
 
-- `vector_mem_info` 告诉你"这个索引占了多少内存"，从而决定是否需要量化。
-- `ai_column_task` 告诉你"积压了多少任务"，从而判断"是否需要扩容模型服务"。
-- `ai_column` 告诉你"哪些列是 AI 列、哪些行还没生成"，从而支持严格读。
+- `vector_mem_info` 给出索引的内存占用，用于判断是否需要启用量化。
+- `ai_column_task` 给出任务积压量，用于判断是否需要扩容模型服务。
+- `ai_column` 给出 AI 列的分布与未生成行数，用于支持严格读。
 
 ---
 
@@ -1975,7 +1975,7 @@ select count(*) = 0 as terminal_failure_removes_task from ...;
 
 ### 3.2.5 请求组：多个 AI 列要么全可见，要么全不可见
 
-**这是一个非常容易被忽略但很重要的设计。**
+**该设计约束容易被忽略，但对一致性语义至关重要。**
 
 同一行如果有两个 AI 列（比如 `tags` 和 `score`），它们可能用**同一个模型**或**同一个 prompt 模板**。seekdb 会把它们合并成**一个请求**：
 
@@ -2348,9 +2348,9 @@ skill/sk-9d4e@7
 
 **为什么这很重要**：AI Agent 的工作是**长期、跨会话、多人协作**的。如果没有版本：
 
-- 别人改了 Memory，你不知道改了什么；
-- 你想引用"三天前的决定"，但它已经被覆盖了；
-- 回滚只能靠备份，而备份和当前状态是两套系统。
+- 其他协作者修改 Memory 后，变更内容不可追溯；
+- 需要引用"三天前的决定"时，该版本已被覆盖；
+- 回滚只能依赖备份，而备份与当前状态是两套独立系统。
 
 版本化让"引用""审计""回滚"变成**同一个机制**。
 
@@ -2955,7 +2955,7 @@ LIMIT 100;
 
 # 第六部分 学习心得与常见误区
 
-## 6.1 十条我认为最重要的认知
+## 6.1 十条核心认知
 
 ### 1. 多模数据库不是"三个数据库拼起来"
 
@@ -3058,17 +3058,17 @@ LIMIT 100;
 | "向量索引可以随便建" | 建索引要训练（kmeans）或构建图，代价很高 |
 | "RAG 的关键是 LLM" | 90% 的效果取决于检索质量 |
 
-## 6.3 学习路径建议
+## 6.3 后续学习路径
 
-如果你要继续深入，我建议这个顺序：
+若需继续深入，可按以下顺序推进：
 
-1. **先打牢数据库基础**：读《数据库系统概念》或 CMU 15-445 的课；重点掌握 LSM、MVCC、WAL、索引。
-2. **再学向量检索**：读 FAISS 源码（`IndexFlat`、`IndexIVF`、`IndexHNSW`、`IndexIVFPQ`）；读 PQ 原论文（Jégou et al., TPAMI 2011）；读 HNSW 论文（Malkov & Yashunin, TPAMI 2018）。
-3. **然后学 ANN 的工程化**：读 DiskANN、CAGRA、ScaNN、RoarGraph 的论文；读 Vespa / Milvus / Qdrant 的文档。
-4. **最后学多模与 AI 列**：读 PowerContext 的文档和源码；读 seekdb 的 `src/observer/vector_index` 和 AI 列测试。
-5. **动手做**：用 seekdb 跑一遍本报告里的 SQL；用 FAISS 对比 HNSW/IVF/PQ 的 recall-latency 曲线。
+1. **数据库基础**：《数据库系统概念》或 CMU 15-445 课程；重点为 LSM、MVCC、WAL、索引。
+2. **向量检索**：FAISS 源码（`IndexFlat`、`IndexIVF`、`IndexHNSW`、`IndexIVFPQ`）；PQ 原论文（Jégou et al., TPAMI 2011）；HNSW 论文（Malkov & Yashunin, TPAMI 2020）。
+3. **ANN 工程化**：DiskANN、CAGRA、ScaNN、RoarGraph 论文；Vespa / Milvus / Qdrant 文档。
+4. **多模与 AI 列**：PowerContext 文档与源码；seekdb 的 `src/observer/vector_index` 与 AI 列测试。
+5. **实践验证**：在 seekdb 上复现本报告中的 SQL；用 FAISS 绘制 HNSW/IVF/PQ 的 recall–latency 曲线。
 
-**最重要的建议**：**动手**。读完 10 篇论文不如自己跑一遍 FAISS、画一张 recall-latency 曲线、调一次 efSearch。
+**结论**：阅读论文与实际动手不可互相替代。跑一遍 FAISS、画一张 recall–latency 曲线、调一次 `efSearch`，比读完十篇论文更能建立对参数的直觉。
 
 ---
 
@@ -3174,33 +3174,31 @@ LIMIT 100;
 21. **PowerContext**（[GitHub](https://github.com/oceanbase/powercontext)）— OceanBase 的 Agent 上下文服务。
 22. **seekdb**（OceanBase AI-native 搜索数据库）。
 
-## 附录 D 报告中的可复现实验建议
+## 附录 D 可复现实验清单
 
-如果你想让这份报告更"有说服力"，可以补充这些实验：
+下列实验用于验证本报告中的结论，每一项都对应一个具体机制：
 
-| 实验 | 目的 | 预期图表 |
+| 实验 | 验证对象 | 预期图表 |
 | --- | --- | --- |
-| 用 FAISS 对比 Flat / IVF / HNSW / IVFPQ | 理解四种路线的取舍 | recall–latency 曲线 |
-| 扫 HNSW 的 `efSearch`（50→500） | 找到 recall 拐点 | recall vs efSearch |
-| 扫 IVF 的 `nprobe`（1→64） | 理解 nprobe 的作用 | recall vs nprobe |
-| 对比 PQ 的 M（32/64/96/128） | 理解压缩率与精度 | recall vs 压缩率 |
-| 对比有无 refine | 理解精排的价值 | recall–latency 双线 |
-| 构造过滤查询（不同选择率） | 理解 pre/post/in-filter | 三种策略的延迟对比 |
-| 测 P99 vs 并发度 | 理解尾延迟 | QPS–P99 曲线 |
+| 用 FAISS 对比 Flat / IVF / HNSW / IVFPQ | 四种技术路线的取舍关系 | recall–latency 曲线 |
+| 扫描 HNSW 的 `efSearch`（50→500） | recall 的拐点位置 | recall vs efSearch |
+| 扫描 IVF 的 `nprobe`（1→64） | `nprobe` 对召回与延迟的影响 | recall vs nprobe |
+| 对比 PQ 的 M（32/64/96/128） | 压缩率与精度的权衡 | recall vs 压缩率 |
+| 对比有无 refine | 精排对 recall 的收益 | recall–latency 双线 |
+| 构造不同选择率的过滤查询 | pre / post / in-filter 的适用边界 | 三种策略的延迟对比 |
+| 测量 P99 随并发度的变化 | 尾延迟的来源 | QPS–P99 曲线 |
 
-**这些实验都不难做**（FAISS 有 Python 绑定），但能极大加深对"recall/QPS/P99 三角"的理解。
+上述实验均可用 FAISS 的 Python 绑定完成，成本较低，但对建立 recall、QPS、P99 三者关系的定量认识有直接帮助。
 
 ---
 
-> **写在最后**
+> **结语**
 >
-> 这份报告试图把"数据库基础 → 向量检索 → 多模 AI"三条线串成一条。我的核心体会是：
+> 本报告将"数据库基础 → 向量检索 → 多模 AI"三条线串联起来，核心结论是：
 >
-> **多模数据库不是发明了新理论，而是把数据库的经典问题（存储、索引、事务、恢复）在"高维向量"和"模型生成"这两个新维度上重新问了一遍。**
+> **多模数据库没有发明新理论，而是把数据库的经典问题（存储、索引、事务、恢复）在"高维向量"和"模型生成"这两个新维度上重新问了一遍。**
 >
-> 而回答这些问题的工具，仍然是那些经典的工具：LSM 的分层与合并、B+ 树的有序性、WAL 的持久化、MVCC 的快照、两阶段提交、代价模型、以及"简单优于复杂"的工程品味。
->
-> 希望这份报告能作为一个起点，让你也能从"会用"走向"理解"。
+> 回答这些问题的工具仍然是经典工具：LSM 的分层与合并、B+ 树的有序性、WAL 的持久化、MVCC 的快照、两阶段提交、代价模型，以及"简单优于复杂"的工程判断。
 
 ---
 
