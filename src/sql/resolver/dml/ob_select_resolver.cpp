@@ -377,6 +377,27 @@ int ObSelectResolver::do_resolve_set_query_in_normal(const ParseNode &parse_tree
     }
   }
 
+  // `COPY (SELECT ... UNION ALL ...) TO file (FORMAT CSV, HEADER)` reaches this
+  // point with a resolved target list only after every set branch is resolved.
+  // The into clause was resolved earlier on the set statement (whose target list
+  // was still empty), so collect the COPY header names here from the resolved
+  // set select items; otherwise the header record would be written empty.
+  if (OB_SUCC(ret)) {
+    ObSelectIntoItem *into_item = select_stmt->get_select_into();
+    if (OB_NOT_NULL(into_item) && into_item->is_copy_ && into_item->write_header_
+        && into_item->copy_header_names_.empty()) {
+      for (int64_t i = 0; OB_SUCC(ret) && i < select_stmt->get_select_item_size(); ++i) {
+        const SelectItem &select_item = select_stmt->get_select_item(i);
+        ObString header_name;
+        if (OB_FAIL(ob_write_string(*allocator_, select_item.alias_name_, header_name))) {
+          LOG_WARN("failed to copy COPY header name", K(ret), K(i));
+        } else if (OB_FAIL(into_item->copy_header_names_.push_back(header_name))) {
+          LOG_WARN("failed to append COPY header name", K(ret), K(i));
+        }
+      }
+    }
+  }
+
   if (OB_FAIL(ret)) {
     //do nothing
   } else if (OB_FAIL(session_info_->is_serial_set_order_forced(force_serial_set_order))) {

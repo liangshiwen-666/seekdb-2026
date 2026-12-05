@@ -488,6 +488,56 @@ int ObDelUpdResolver::check_update_vector_col_with_vector_index(const ObTableSch
   return ret;
 }
 
+// `UPDATE t SET c = c` keeps the stored value, so it must not invalidate AI
+// derivations that depend on c. Implicit column conversions and casts wrap the
+// reference, so unwrap single-operand conversion wrappers before comparing.
+static bool is_identity_value_expr(const ObRawExpr *expr,
+                                   const uint64_t table_id,
+                                   const uint64_t column_id)
+{
+  bool identity = false;
+  if (OB_NOT_NULL(expr)) {
+    if (T_REF_COLUMN == expr->get_expr_type()) {
+      const ObColumnRefRawExpr *column_ref =
+          static_cast<const ObColumnRefRawExpr *>(expr);
+      identity = column_ref->get_column_id() == column_id
+                 && column_ref->get_table_id() == table_id;
+    } else if (T_FUN_SYS_CAST == expr->get_expr_type()
+               && expr->get_param_count() > 0) {
+      identity = is_identity_value_expr(expr->get_param_expr(0), table_id, column_id);
+    } else if (T_FUN_COLUMN_CONV == expr->get_expr_type()
+               && expr->get_param_count() > 4) {
+      // Column conversion keeps its meta parameters in slots 0..3 and the
+      // converted value expression in slot 4.
+      identity = is_identity_value_expr(expr->get_param_expr(4), table_id, column_id);
+    }
+  }
+  return identity;
+}
+
+// `UPDATE t SET c = c` re-writes the stored value, so AI derivations that depend
+// on c must survive. Only a plain self assignment (possibly wrapped in implicit
+// conversions) is treated as a no-op; other expressions conservatively
+// invalidate the derivation.
+static bool is_identity_assignment(const common::ObIArray<ObAssignment> &assigns,
+                                   const uint64_t table_id,
+                                   const uint64_t column_id)
+{
+  int ret = OB_SUCCESS;
+  UNUSED(ret);
+  bool identity = false;
+  for (int64_t i = 0; !identity && i < assigns.count(); ++i) {
+    const ObAssignment &assignment = assigns.at(i);
+    if (OB_ISNULL(assignment.column_expr_)
+        || assignment.column_expr_->get_table_id() != table_id
+        || assignment.column_expr_->get_column_id() != column_id) {
+      // assignment targets another column or another table
+    } else {
+      identity = is_identity_value_expr(assignment.expr_, table_id, column_id);
+    }
+  }
+  return identity;
+}
 int ObDelUpdResolver::resolve_additional_assignments(ObIArray<ObTableAssignment> &assigns,
                                                      const ObStmtScope scope)
 {
@@ -560,16 +610,26 @@ int ObDelUpdResolver::resolve_additional_assignments(ObIArray<ObTableAssignment>
                   && k < ai_schema->get_dependency_column_ids().count(); ++k) {
             const uint64_t dependency_id = ai_schema->get_dependency_column_ids().at(k);
             const ObColumnSchemaV2 *dependency = table_schema->get_column_schema(dependency_id);
+            bool dependency_affected = false;
             if (OB_ISNULL(dependency)) {
               ret = OB_SCHEMA_ERROR;
             } else if (OB_FAIL(ObResolverUtils::check_whether_assigned(
                            stmt, assigns.at(i).assignments_, table_item->table_id_,
-                           dependency_id, affected))) {
+                           dependency_id, dependency_affected))) {
               LOG_WARN("failed to check AI dependency assignment", K(ret), K(dependency_id));
-            } else if (!affected && OB_FAIL(check_need_assignment(
+            } else if (dependency_affected
+                       && is_identity_assignment(assigns.at(i).assignments_,
+                                                 table_item->table_id_, dependency_id)) {
+              // `SET dep = dep` re-writes the same value and keeps derivations.
+              dependency_affected = false;
+            } else if (!dependency_affected && OB_FAIL(check_need_assignment(
                            assigns.at(i).assignments_, table_item->table_id_,
-                           trigger_exist, *dependency, affected))) {
+                           trigger_exist, *dependency, dependency_affected))) {
               LOG_WARN("failed to check implicit AI dependency assignment", K(ret), K(dependency_id));
+            }
+
+            if (OB_SUCC(ret)) {
+              affected = dependency_affected;
             }
           }
           if (OB_SUCC(ret)

@@ -282,7 +282,8 @@ int ObFileScanOp::write_cell(const ObFileCell &cell,
     datum.set_date(cell.date_value_);
   } else if (ObFileColumnType::DATETIME == type) {
     datum.set_datetime(cell.datetime_value_);
-  } else if (ObFileColumnType::VARCHAR == type) {
+  } else if (ObFileColumnType::JSON == type
+             || ObFileColumnType::VARCHAR == type) {
     datum.set_string(cell.string_value_.data(), cell.string_value_.length());
   } else {
     ret = OB_NOT_SUPPORTED;

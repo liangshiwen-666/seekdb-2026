@@ -124,6 +124,33 @@ pub fn contains_with<C: ScalarComparator>(
     candidate: BinaryValue<'_>,
     scalar: &mut C,
 ) -> Result<bool, OrderError<C::Error>> {
+    // Fast path for the common JSON_CONTAINS document case: a scalar candidate
+    // tested against a flat scalar array (ACL principals, tags). It avoids the
+    // traversal task list and the cycle-detection set allocated per call.
+    if !candidate.json_type()?.is_container() {
+        match target.json_type()? {
+            JsonType::Array => {
+                let mut flat = true;
+                let mut found = false;
+                let count = target.len()?;
+                for index in 0..count {
+                    let child = target.value(index)?;
+                    if child.json_type()?.is_container() {
+                        flat = false;
+                        break;
+                    }
+                    if !found && equal_with(child, candidate, scalar)? {
+                        found = true;
+                    }
+                }
+                if flat {
+                    return Ok(found);
+                }
+            }
+            JsonType::Object => return Ok(false),
+            _ => return equal_with(target, candidate, scalar),
+        }
+    }
     let mut result = false;
     contains_with_state(target, candidate, &mut result, scalar)?;
     Ok(result)

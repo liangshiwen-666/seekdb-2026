@@ -370,6 +370,9 @@ public:
    int call_dense_embedding(ObString &content, ObIJsonBase *&config, ObString &result);
    int call_dense_embedding_vector(ObArray<ObString> &contents, ObIJsonBase *&config, ObArray<ObString> &results);
    int call_dense_embedding_vector_v2(ObArray<ObString> &contents, ObIJsonBase *&config, ObArray<ObString> &results);
+   // Typed image/text payloads are JSON objects forwarded verbatim to the provider.
+   int call_dense_embedding_typed(ObArray<ObIJsonBase *> &payloads, ObIJsonBase *&config,
+                                  ObArray<ObString> &results);
    // rerank
    int call_rerank(ObString &query, ObIJsonBase *contents, ObIJsonBase *&results);
  private:

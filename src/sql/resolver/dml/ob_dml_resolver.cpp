@@ -1471,8 +1471,7 @@ int ObDMLResolver::resolve_into_variables(const ParseNode *node,
             OZ (pl_vars.push_back(expr));
           } else {
             /*
-             * Directly execute select 1 into a in sql; mysql will report “ERROR 1327 (42000): Undeclared variable: a”
-             * */
+             * Directly execute select 1 into a in sql; mysql will report 閳ユ窊RROR 1327 (42000): Undeclared variable: a閳?             * */
             ret = OB_ERR_SP_UNDECLARED_VAR;
             LOG_USER_ERROR(OB_ERR_SP_UNDECLARED_VAR, static_cast<int>(ch_node->str_len_), ch_node->str_value_);
           }
@@ -7935,6 +7934,9 @@ int ObDMLResolver::resolve_file_scan_column_items(const TableItem &table_item,
         case ObFileColumnType::DOUBLE: obj_type = ObDoubleType; break;
         case ObFileColumnType::DATE: obj_type = ObDateType; break;
         case ObFileColumnType::DATETIME: obj_type = ObDateTimeType; break;
+        // File scan exposes inferred JSON values as text; the target column
+        // performs the JSON conversion (INSERT ... SELECT FROM read_json).
+        case ObFileColumnType::JSON: obj_type = ObVarcharType; break;
         case ObFileColumnType::NULL_TYPE:
         case ObFileColumnType::VARCHAR: obj_type = ObVarcharType; break;
         default:
@@ -8992,8 +8994,7 @@ int ObDMLResolver::get_all_column_ref(ObRawExpr *expr, ObIArray<ObColumnRefRawEx
  * create table t1(SYSTIMESTAMP int) partition by range(SYSTIMESTAMP) (partition "p0" values less than 10000);
  * select SYSTIMESTAMP from dual; ==> select "SYSTIMESTAMP" from dual;
  * Only in this way can the part expr be truly reparsed, otherwise it will be misparsed as a function, essentially here it represents an ordinary column property, currently known keywords are:
- * SYSTIMESTAMP、CURRENT_DATE、LOCALTIMESTAMP、CURRENT_TIMESTAMP、SESSIONTIMEZONE、DBTIMEZONE、
- * bug:
+ * SYSTIMESTAMP閵嗕竼URRENT_DATE閵嗕俯OCALTIMESTAMP閵嗕竼URRENT_TIMESTAMP閵嗕讣ESSIONTIMEZONE閵嗕笍BTIMEZONE閵? * bug:
  */
 
 #define ISSPACE(c) ((c) == ' ' || (c) == '\n' || (c) == '\r' || (c) == '\t' || (c) == '\f' || (c) == '\v')

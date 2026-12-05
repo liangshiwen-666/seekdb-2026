@@ -523,7 +523,7 @@ std::string make_unique_column_name(const std::string &source_name,
   return candidate;
 }
 
-int json_node_to_value(const ObIJsonBase &node, ParsedValue &value)
+int json_node_to_value(ObIAllocator &allocator, const ObIJsonBase &node, ParsedValue &value)
 {
   int ret = OB_SUCCESS;
   value = ParsedValue();
@@ -586,9 +586,19 @@ int json_node_to_value(const ObIJsonBase &node, ParsedValue &value)
       break;
     }
     case ObJsonNodeType::J_ARRAY:
-    case ObJsonNodeType::J_OBJECT:
-      ret = OB_NOT_SUPPORTED;
+    case ObJsonNodeType::J_OBJECT: {
+      // Nested arrays/objects are kept as JSON text so JSONL input can populate
+      // JSON columns with nested documents and empty containers. The inferred
+      // column is a JSON source column; the scan exposes its text form.
+      ObJsonBuffer json_text(&allocator);
+      if (OB_FAIL(const_cast<ObIJsonBase &>(node).print(json_text, false))) {
+        LOG_WARN("failed to serialize nested jsonl value", K(ret));
+      } else {
+        value.type_ = ObFileColumnType::JSON;
+        value.text_.assign(json_text.ptr(), static_cast<size_t>(json_text.length()));
+      }
       break;
+    }
     default:
       ret = OB_NOT_SUPPORTED;
       break;
@@ -624,7 +634,7 @@ int parse_json_object(const std::string &line, std::vector<ParsedJsonField> &fie
         ret = OB_ERR_UNEXPECTED;
       } else {
         field.name_.assign(key.ptr(), key.length());
-        if (OB_FAIL(json_node_to_value(*child, field.value_))) {
+        if (OB_FAIL(json_node_to_value(allocator, *child, field.value_))) {
           LOG_WARN("unsupported jsonl field value", K(ret), K(key));
         } else {
           fields.push_back(field);
@@ -670,6 +680,7 @@ int convert_value(const ParsedValue &value, const ObFileColumnType target_type, 
         }
         break;
       }
+      case ObFileColumnType::JSON:
       case ObFileColumnType::VARCHAR:
         cell.string_value_ = value.text_;
         break;
@@ -1113,6 +1124,7 @@ const char *ObFileScanUtils::column_type_name(const ObFileColumnType type)
     case ObFileColumnType::VARCHAR: name = "VARCHAR"; break;
     case ObFileColumnType::DATE: name = "DATE"; break;
     case ObFileColumnType::DATETIME: name = "DATETIME"; break;
+    case ObFileColumnType::JSON: name = "JSON"; break;
     default: break;
   }
   return name;
