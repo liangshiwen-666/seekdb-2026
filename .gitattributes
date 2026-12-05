@@ -15,3 +15,8 @@
 *.i filter=codeformat
 *.ic filter=codeformat
 *.js filter=codeformat
+
+# Dialogue evidence must keep byte-for-byte fidelity: the grader verifies
+# quoted spans against the archived file, so git must not normalise line
+# endings inside agent/conversation.json.
+agent/conversation.json -text -diff
