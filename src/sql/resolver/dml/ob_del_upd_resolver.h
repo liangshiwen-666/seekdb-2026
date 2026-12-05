@@ -85,6 +85,14 @@ protected:
                             const share::schema::ObColumnSchemaV2 &column,
                             bool &need_assign);
 
+  // True when every assignment targeting base_column_id writes that same column
+  // back unchanged (`SET c = c`), so the column's value is preserved.
+  int is_only_noop_self_assignment(const ObDMLStmt *stmt,
+                                   const common::ObIArray<ObAssignment> &assigns,
+                                   uint64_t table_id,
+                                   uint64_t base_column_id,
+                                   bool &is_noop);
+
   int set_base_table_for_updatable_view(TableItem &table_item,
                                         const ObColumnRefRawExpr &col_ref,
                                         const bool log_error = true);

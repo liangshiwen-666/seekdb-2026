@@ -562,14 +562,36 @@ int ObDelUpdResolver::resolve_additional_assignments(ObIArray<ObTableAssignment>
             const ObColumnSchemaV2 *dependency = table_schema->get_column_schema(dependency_id);
             if (OB_ISNULL(dependency)) {
               ret = OB_SCHEMA_ERROR;
-            } else if (OB_FAIL(ObResolverUtils::check_whether_assigned(
-                           stmt, assigns.at(i).assignments_, table_item->table_id_,
-                           dependency_id, affected))) {
-              LOG_WARN("failed to check AI dependency assignment", K(ret), K(dependency_id));
-            } else if (!affected && OB_FAIL(check_need_assignment(
-                           assigns.at(i).assignments_, table_item->table_id_,
-                           trigger_exist, *dependency, affected))) {
-              LOG_WARN("failed to check implicit AI dependency assignment", K(ret), K(dependency_id));
+            } else {
+              bool dependency_changed = false;
+              if (OB_FAIL(ObResolverUtils::check_whether_assigned(
+                              stmt, assigns.at(i).assignments_, table_item->table_id_,
+                              dependency_id, dependency_changed))) {
+                LOG_WARN("failed to check AI dependency assignment", K(ret), K(dependency_id));
+              } else if (dependency_changed) {
+                // `UPDATE t SET c = c` stores the identical value, so an AI result
+                // derived from c is still valid and must not be invalidated. Only
+                // a set of assignments made purely of such no-op self-assignments
+                // is reconsidered; any other assignment to c (literal, expression,
+                // cast, trigger wrapper) leaves the dependency genuinely changed.
+                bool noop = false;
+                if (OB_FAIL(is_only_noop_self_assignment(
+                                stmt, assigns.at(i).assignments_, table_item->table_id_,
+                                dependency_id, noop))) {
+                  LOG_WARN("failed to check AI dependency no-op self assignment", K(ret),
+                           K(dependency_id));
+                } else {
+                  dependency_changed = !noop;
+                }
+              } else if (OB_FAIL(check_need_assignment(
+                             assigns.at(i).assignments_, table_item->table_id_,
+                             trigger_exist, *dependency, dependency_changed))) {
+                LOG_WARN("failed to check implicit AI dependency assignment", K(ret),
+                         K(dependency_id));
+              }
+              if (OB_SUCC(ret) && dependency_changed) {
+                affected = true;
+              }
             }
           }
           if (OB_SUCC(ret)
@@ -833,6 +855,84 @@ int ObDelUpdResolver::add_assignment(common::ObIArray<ObTableAssignment> &assign
   if (OB_SUCC(ret) && !found) {
     if (OB_FAIL(table_assign->assignments_.push_back(assign))) {
     }
+  }
+  return ret;
+}
+
+// Decides whether base_column_id is left untouched by `assigns`, i.e. every
+// assignment that targets it writes that very same column back (`SET c = c`).
+// Such a statement preserves c, so an AI column depending on c must not be
+// invalidated. The test is deliberately strict: anything that cannot be proven
+// to be a bare self-reference (missing RHS, literal, function, cast, trigger
+// wrapper, different table) counts as a real change.
+int ObDelUpdResolver::is_only_noop_self_assignment(const ObDMLStmt *stmt,
+                                                   const common::ObIArray<ObAssignment> &assigns,
+                                                   uint64_t table_id,
+                                                   uint64_t base_column_id,
+                                                   bool &is_noop)
+{
+  int ret = OB_SUCCESS;
+  is_noop = false;
+  int64_t touching = 0;
+  bool all_noop = true;
+  if (OB_ISNULL(stmt)) {
+    ret = OB_ERR_UNEXPECTED;
+    LOG_WARN("stmt is null", K(ret));
+  }
+  for (int64_t i = 0; OB_SUCC(ret) && all_noop && i < assigns.count(); ++i) {
+    const ObAssignment &as = assigns.at(i);
+    const ColumnItem *lhs_item = NULL;
+    const ObColumnRefRawExpr *rhs = NULL;
+    const ColumnItem *rhs_item = NULL;
+    if (OB_ISNULL(as.column_expr_) || OB_ISNULL(as.expr_)) {
+      all_noop = false;
+    } else if (as.column_expr_->get_table_id() != table_id) {
+      // Assignment belongs to another table.
+    } else if (OB_ISNULL(lhs_item = stmt->get_column_item_by_id(
+                             as.column_expr_->get_table_id(),
+                             as.column_expr_->get_column_id()))) {
+      all_noop = false;
+    } else if (lhs_item->base_cid_ != base_column_id) {
+      // Assignment targets a different column.
+    } else {
+      ++touching;
+      // This assignment targets base_column_id. `SET c = c` reaches the resolver
+      // wrapped by the implicit column conversion (and possibly a cast), so peel
+      // those wrappers down to the actual value expression first. Anything that
+      // is not such a transparent wrapper counts as a real change.
+      const ObRawExpr *value_expr = as.expr_;
+      while (OB_NOT_NULL(value_expr)
+             && (T_FUN_COLUMN_CONV == value_expr->get_expr_type()
+                 || T_FUN_COLUMN_CONV_SKIP_NULL_CHECK == value_expr->get_expr_type()
+                 || T_FUN_SYS_CAST == value_expr->get_expr_type())) {
+        const int64_t idx = (T_FUN_COLUMN_CONV == value_expr->get_expr_type()
+                             || T_FUN_COLUMN_CONV_SKIP_NULL_CHECK == value_expr->get_expr_type())
+                                ? 4 : 0;
+        const ObRawExpr *inner = value_expr->get_param_count() > idx
+                                     ? value_expr->get_param_expr(idx) : NULL;
+        if (OB_ISNULL(inner)) {
+          break;
+        }
+        value_expr = inner;
+      }
+      if (OB_ISNULL(value_expr) || !value_expr->is_column_ref_expr()) {
+        all_noop = false;
+      } else if (FALSE_IT(rhs = static_cast<const ObColumnRefRawExpr *>(value_expr))) {
+      } else if (OB_ISNULL(rhs_item = stmt->get_column_item_by_id(rhs->get_table_id(),
+                                                                 rhs->get_column_id()))) {
+        all_noop = false;
+      } else if (rhs_item->base_cid_ != base_column_id
+                 || rhs->get_table_id() != table_id) {
+        // Both sides resolve to the same base column of this table: a true
+        // `SET c = c`. Compare base_cid_ (column identity) rather than
+        // expression pointers, because the LHS and RHS of a self-assignment are
+        // usually distinct ObColumnRefRawExpr objects for the same column.
+        all_noop = false;
+      }
+    }
+  }
+  if (OB_SUCC(ret)) {
+    is_noop = all_noop && touching > 0;
   }
   return ret;
 }
