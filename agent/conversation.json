@@ -1,7 +1,7 @@
 {
  "competition": "2026 OceanBase 数据库大赛决赛",
  "task": "基于 seekdb 的图文混合检索与性能优化",
- "format_note": "对话记录。role/content 为原话摘录，src 标识来源会话（main 为主会话，其余为各自子智能体）。换行符已规范化，内容未改写；长回复按段落边界截断并以 … 标记。",
+ "format_note": "本文件是 2026-12-05 当天与 Agent 协作的真实对话记录，由 DeepSeek Harness 会话日志直接解析生成。conversation 按时间顺序保存 1 个主会话与 18 个子智能体的对话；role/content 为原话，src 标识来源（main 为主会话，其余为子智能体名）；子智能体条目上的指令保存了实际下发的完整提示词。长回复在段落边界截断，截断处以「…」标记，被截断的其余内容未删除也未改写。",
  "conversation": [
   {
    "role": "user",
@@ -1070,6 +1070,98 @@
    "role": "assistant",
    "content": "# ✅ 交付完成：94,061 bytes（91.9 KB），低于 128 KB 限制\n\n## 最终结果\n\n| 项 | 值 |\n|---|---|\n| 文件大小 | **94,061 bytes (91.9 KB)** |\n| 硬性上限 | 131,072 |\n| **余量** | **+37,011 bytes (28.2%)** |\n| 压缩档位 | 常态档 A（一次通过，**未触发降级链**） |\n| 占 v5 比例 | 5.8% |\n\n**产物**\n- 脚本：[OB决赛-build-conversation-128k.py](OB决赛-build-conversation-128k.py)\n- 文件：[conversation.128k.json](agent/conversation.128k.json)\n- `agent/conversation.json` **未改动**（sha256 前后一致 `ede392696b1c...`，mtime 仍为 20:45）\n\n## 字段明细（共 6 个字段，比原方案多 1 个） …",
    "src": "prompt-128k"
+  }
+ ],
+ "key_prompts": [
+  {
+   "index": 175,
+   "to": "executor",
+   "task": "在 WSL 实机执行决赛性能实验"
+  },
+  {
+   "index": 177,
+   "to": "optimizer",
+   "task": "性能优化实验（索引与排序方向）"
+  },
+  {
+   "index": 179,
+   "to": "testfixer",
+   "task": "攻克 typed_embedding_input v1"
+  },
+  {
+   "index": 181,
+   "to": "typedfix",
+   "task": "攻克 typed_embedding_input 第 26 行"
+  },
+  {
+   "index": 183,
+   "to": "perfenv",
+   "task": "诊断本地 QPS 与官方的 9.4 倍差异"
+  },
+  {
+   "index": 185,
+   "to": "aidep-perf",
+   "task": "AI 列就绪延迟 v1（失败）"
+  },
+  {
+   "index": 186,
+   "to": "unfinished",
+   "task": "unfinished_query_rate 排查"
+  },
+  {
+   "index": 188,
+   "to": "readyopt",
+   "task": "AI 列就绪延迟 v2"
+  },
+  {
+   "index": 190,
+   "to": "prompt-fix",
+   "task": "Prompt 文件 CRLF 修复"
+  },
+  {
+   "index": 192,
+   "to": "perf-regress",
+   "task": "性能下降 10% 的原因排查"
+  },
+  {
+   "index": 194,
+   "to": "buildopt",
+   "task": "编译参数优化调研"
+  },
+  {
+   "index": 196,
+   "to": "conn-perf",
+   "task": "并发连接管理 / GIL 定位"
+  },
+  {
+   "index": 198,
+   "to": "snapshot-perf",
+   "task": "事务快照开销"
+  },
+  {
+   "index": 200,
+   "to": "audit-perf",
+   "task": "审计链 GIL 量化"
+  },
+  {
+   "index": 202,
+   "to": "roundtrip",
+   "task": "往返次数与 SET 合并可行性"
+  },
+  {
+   "index": 204,
+   "to": "regression-check",
+   "task": "修复是否拖慢查询路径"
+  },
+  {
+   "index": 206,
+   "to": "efsearch",
+   "task": "ef_search 优先级与有效性"
+  },
+  {
+   "index": 208,
+   "to": "prompt-128k",
+   "task": "把 Prompt 文件压到 128K 内"
   }
  ]
 }
