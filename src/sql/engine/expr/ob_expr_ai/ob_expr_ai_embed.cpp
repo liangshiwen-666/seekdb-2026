@@ -385,6 +385,17 @@ int ObExprAIEmbed::eval_ai_embed_batch(const ObExpr &expr,
     ObIJsonBase *config = nullptr;
     ObIJsonBase *dimension_node = nullptr;
     if (OB_FAIL(ret)) {
+    } else if (row_indices.empty()) {
+      // Nothing embeddable in this group: every candidate payload resolved to
+      // NULL (e.g. a typed input whose image_uri is absent). Resolve the seed
+      // row to NULL, mark it evaluated, and emit no request. Falling through
+      // previously sent an empty array to call_dense_embedding_typed, which
+      // returned OB_INVALID_ARGUMENT (1210); leaving the datum unset instead
+      // produced a zero-length VECTOR (7600).
+      processed[seed] = true;
+      eval_flags.set(seed);
+      result_datums.at(seed)->set_null();
+      continue;
     } else if (dimension > 0
                && OB_FAIL(ObAIFuncJsonUtils::get_json_object(temp_allocator, config))) {
     } else if (dimension > 0
