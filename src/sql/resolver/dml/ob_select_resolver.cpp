@@ -376,6 +376,25 @@ int ObSelectResolver::do_resolve_set_query_in_normal(const ParseNode &parse_tree
       select_stmt->set_calc_found_rows(select_stmt->get_set_query(0)->is_calc_found_rows());
     }
   }
+  // resolve_into_clause() ran before the set-query target list existed, so the
+  // alias names it copied were empty and COPY ... (HEADER) wrote a blank line.
+  // Re-collect the header names now that the column aliases are resolved.
+  if (OB_SUCC(ret) && select_stmt->has_select_into()
+      && T_INTO_OUTFILE == select_stmt->get_select_into()->into_type_
+      && select_stmt->get_select_into()->is_copy_
+      && select_stmt->get_select_into()->write_header_) {
+    ObSelectIntoItem *into_item = select_stmt->get_select_into();
+    into_item->copy_header_names_.reuse();
+    for (int64_t i = 0; OB_SUCC(ret) && i < select_stmt->get_select_item_size(); ++i) {
+      const SelectItem &select_item = select_stmt->get_select_item(i);
+      ObString header_name;
+      if (OB_FAIL(ob_write_string(*allocator_, select_item.alias_name_, header_name))) {
+        LOG_WARN("failed to copy COPY header name", K(ret), K(i));
+      } else if (OB_FAIL(into_item->copy_header_names_.push_back(header_name))) {
+        LOG_WARN("failed to append COPY header name", K(ret), K(i));
+      }
+    }
+  }
 
   if (OB_FAIL(ret)) {
     //do nothing

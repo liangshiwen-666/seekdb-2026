@@ -523,7 +523,8 @@ std::string make_unique_column_name(const std::string &source_name,
   return candidate;
 }
 
-int json_node_to_value(const ObIJsonBase &node, ParsedValue &value)
+int json_node_to_value(const ObIJsonBase &node, ParsedValue &value,
+                       common::ObIAllocator &allocator)
 {
   int ret = OB_SUCCESS;
   value = ParsedValue();
@@ -586,9 +587,22 @@ int json_node_to_value(const ObIJsonBase &node, ParsedValue &value)
       break;
     }
     case ObJsonNodeType::J_ARRAY:
-    case ObJsonNodeType::J_OBJECT:
-      ret = OB_NOT_SUPPORTED;
+    case ObJsonNodeType::J_OBJECT: {
+      // Arrays and objects keep their JSON text so a JSON target column can
+      // receive them; the downstream VARCHAR -> JSON conversion handles the
+      // type change. Rejecting them here would make tags/principal/attrs style
+      // columns impossible to import.
+      ObJsonBuffer j_buf(&allocator);
+      ObString serialized;
+      if (OB_FAIL(node.print(j_buf, 0))) {
+        LOG_WARN("failed to serialize nested json value", K(ret), K(node.json_type()));
+      } else if (OB_FALSE_IT(serialized = j_buf.string())) {
+      } else {
+        value.type_ = ObFileColumnType::VARCHAR;
+        value.text_.assign(serialized.ptr(), serialized.length());
+      }
       break;
+    }
     default:
       ret = OB_NOT_SUPPORTED;
       break;
@@ -624,7 +638,7 @@ int parse_json_object(const std::string &line, std::vector<ParsedJsonField> &fie
         ret = OB_ERR_UNEXPECTED;
       } else {
         field.name_.assign(key.ptr(), key.length());
-        if (OB_FAIL(json_node_to_value(*child, field.value_))) {
+        if (OB_FAIL(json_node_to_value(*child, field.value_, allocator))) {
           LOG_WARN("unsupported jsonl field value", K(ret), K(key));
         } else {
           fields.push_back(field);

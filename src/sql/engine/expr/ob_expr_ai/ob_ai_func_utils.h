@@ -370,6 +370,11 @@ public:
    int call_dense_embedding(ObString &content, ObIJsonBase *&config, ObString &result);
    int call_dense_embedding_vector(ObArray<ObString> &contents, ObIJsonBase *&config, ObArray<ObString> &results);
    int call_dense_embedding_vector_v2(ObArray<ObString> &contents, ObIJsonBase *&config, ObArray<ObString> &results);
+   // Typed embedding input: every element is a JSON object text
+   // ({"type":"image_uri"|"text", ...}). Sent as JSON objects so the endpoint
+   // can route the modality; plain string payloads keep using
+   // call_dense_embedding_vector_v2 unchanged.
+   int call_dense_embedding_typed(ObArray<ObString> &typed_contents, ObIJsonBase *&config, ObArray<ObString> &results);
    // rerank
    int call_rerank(ObString &query, ObIJsonBase *contents, ObIJsonBase *&results);
  private:
